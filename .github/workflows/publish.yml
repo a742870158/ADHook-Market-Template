@@ -1,0 +1,116 @@
+name: publish-store
+
+# 校验 plugins/ 下所有插件包 → 重建 index.json → 部署 GitHub Pages。
+# 前置：仓库 Settings → Pages → Source 选择 "GitHub Actions"。
+# 本工作流不会修改仓库内容，也不会替你签名。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 验签由 PluginKeyTool（JDK）完成，因此需要 JDK，但不需要 Android SDK。
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Read store.properties
+        id: store
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import pathlib, sys
+          config = {}
+          for line in pathlib.Path("store.properties").read_text(encoding="utf-8").splitlines():
+              stripped = line.strip()
+              if not stripped or stripped.startswith("#"):
+                  continue
+              key, separator, value = stripped.partition("=")
+              if not separator:
+                  sys.exit(f"store.properties line is not key=value: {stripped!r}")
+              config[key.strip()] = value.strip()
+          name = config.get("name", "")
+          base = config.get("base-url", "")
+          if not name:
+              sys.exit("store.properties is missing name")
+          if not base:
+              sys.exit("store.properties is missing base-url")
+          lowered = base.lower()
+          if "<" in base or ">" in base or "your-name" in lowered or "example.com" in lowered:
+              sys.exit("store.properties base-url is still a placeholder; set your real Pages URL")
+          if base.endswith("/") or "?" in base or "#" in base:
+              sys.exit("store.properties base-url must not end with '/' or contain a query/fragment")
+          print(f"name={name}")
+          print(f"base_url={base}")
+          PY
+
+      - name: Rebuild and validate index.json
+        env:
+          STORE_NAME: ${{ steps.store.outputs.name }}
+          STORE_BASE_URL: ${{ steps.store.outputs.base_url }}
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python tools/plugin_package.py index \
+            --dir plugins \
+            --base-url "$STORE_BASE_URL" \
+            --name "$STORE_NAME" \
+            --out index.json
+
+      - name: Report committed index drift
+        run: |
+          if ! git diff --quiet -- index.json; then
+            echo "::notice::index.json 与本次部署内容不同；部署使用本次生成版本，建议本地重建后提交以保持一致。"
+            git --no-pager diff --stat -- index.json || true
+          fi
+
+      - name: Assemble the Pages site
+        run: |
+          set -euo pipefail
+          mkdir -p _site/plugins
+          cp index.json _site/index.json
+          shopt -s nullglob
+          for archive in plugins/*.zip; do
+            metadata="${archive%.zip}.json"
+            if [ ! -f "$metadata" ]; then
+              echo "::error::missing release metadata $metadata next to $archive"
+              exit 1
+            fi
+            cp "$archive" "$metadata" _site/plugins/
+          done
+          echo "site files:"; find _site -type f | sort
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

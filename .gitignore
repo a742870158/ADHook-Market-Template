@@ -1,0 +1,25 @@
+# Pages 构建产物
+_site/
+
+# 本地临时文件
+*.tmp
+*.log
+
+# 私钥/签名材料：商店仓库绝不需要，出现即说明放错了
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# 编辑器与系统
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
