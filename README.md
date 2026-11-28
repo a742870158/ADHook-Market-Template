@@ -11,14 +11,43 @@ https://<你的域名或 github.io>/<仓库>/
 用户在 ADHook → 插件 → 市场 →「添加来源」里填你的 `index.json` 完整地址，就能浏览、下载、验签安装。
 商店只负责**发现 + 分发**：安装不会授权宿主、不会创建应用配置、不会打开 Hook 开关。
 
-## 三步开张
+## 三步开张（GitHub Pages）
 
 1. **改地址**：把 [store.properties](store.properties) 的 `base-url` 改成你的真实站点地址
    （GitHub Pages 形如 `https://<账号>.github.io/<仓库>`，不要带结尾斜杠、不要带查询参数）。
-2. **启用 Pages**：仓库 Settings → Pages → Build and deployment → Source 选 **GitHub Actions**。
+2. **启用 Pages**：仓库 Settings → Pages → Build and deployment → Source 选 **GitHub Actions**
+   （`store.properties` 保持默认 `deploy-target=pages`）。
 3. **push**：workflow 会重建 `index.json`、校验所有 zip、部署 Pages。
 
 > 第一次部署前 `index.json` 是空商店（合法状态），部署后「添加来源」能看到 0 个插件。
+
+## 部署到 EdgeOne Makers（腾讯云）
+
+仓库本身就是站点根：`index.json` 与 `plugins/` 已经在仓库里，**不需要构建命令、不需要 Node**。
+EdgeOne Makers（原 EdgeOne Pages）可以两种方式接入：
+
+**方式 A：导入 Git 仓库（推荐，push 即自动部署）**
+
+1. EdgeOne 控制台 → Makers → 创建项目 → 导入 Git 仓库 → 授权 GitHub 并选择本仓库；
+2. 构建设置：框架选「其他/None」，**构建命令留空**，**输出目录填 `/`**（仓库根）；
+3. 把 `store.properties` 的 `deploy-target` 改成 `edgeone`，页面上会得到项目域名
+   （形如 `https://<项目名>.<平台域名>`）；把它填回 `base-url` 并提交；
+4. 之后每次 push 到 main 都会触发 EdgeOne 重新部署；GitHub Actions（本仓库 workflow）只做
+   索引重建与 zip 验签，不再部署 GitHub Pages。
+
+**方式 B：控制台「直接上传」**
+
+把仓库内容（`index.json` + `plugins/`）打成 zip 上传成一个新项目；每次更新插件后重新上传。
+适合先验证流程，长期维护仍建议用方式 A。
+
+> [!IMPORTANT]
+> **中国大陆访问限制**：EdgeOne 的默认项目域名在中国大陆不能稳定访问（大陆加速区只有 3 小时有效的
+> 系统预览链接；「全球可用区（不含中国大陆）」则大陆网络直接 401）。商店要给国内用户长期使用，
+> 必须绑定**已完成 ICP 备案的自定义域名**（大陆/全球加速区均要求备案）。只用默认域名时，
+> 请把它当作预览/境外访问入口，不要写进面向国内用户的安装说明。
+
+`index.json` 里的 `zipUrl` 默认是相对索引的 `plugins/<file>`，所以**更换域名不需要重新生成索引内容**，
+只需要同步 `store.properties` 的 `base-url`（它参与校验，不参与 zipUrl 生成）。
 
 ## 环境要求
 
@@ -87,6 +116,7 @@ ADHook 对 `http://` 来源默认按「非安全镜像」处理，需要在添�
 | `plugins/xxx.zip` 缺 json | 只复制了 zip |
 | `unsigned plugin` / 验签失败 | 插件未签名或 zip 被改动 |
 | ADHook 里添加来源后没有条目 | `base-url` 与实际部署地址不一致，或 `index.json` 没部署成功 |
+| EdgeOne 域名访问返回 401 | 默认项目域名在中国大陆不提供稳定访问（大陆加速区只有 3 小时预览链接；非大陆加速区大陆网络 401），需要绑定已备案自定义域名 |
 | 装完没效果 | 插件问题，不是商店问题：检查作用域、宿主授权、开关与强退重开 |
 
 ## 合规提示

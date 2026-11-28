@@ -1,7 +1,8 @@
 name: publish-store
 
-# 校验 plugins/ 下所有插件包 → 重建 index.json → 部署 GitHub Pages。
-# 前置：仓库 Settings → Pages → Source 选择 "GitHub Actions"。
+# 校验 plugins/ 下所有插件包 → 重建 index.json → 按 deploy-target 决定是否部署 GitHub Pages。
+#   deploy-target=pages（默认）：需要仓库 Settings → Pages → Source 选择 "GitHub Actions"。
+#   deploy-target=edgeone：只做校验，部署由 EdgeOne Makers 的 Git 集成负责（push main 自动部署）。
 # 本工作流不会修改仓库内容，也不会替你签名。
 
 on:
@@ -23,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       configured: ${{ steps.store.outputs.configured }}
+      deploy: ${{ steps.store.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,10 +54,13 @@ jobs:
               config[key.strip()] = value.strip()
           name = config.get("name", "")
           base = config.get("base-url", "")
+          deploy = config.get("deploy-target", "pages")
           if not name:
               sys.exit("store.properties is missing name")
           if not base:
               sys.exit("store.properties is missing base-url")
+          if deploy not in ("pages", "edgeone"):
+              sys.exit("store.properties deploy-target must be 'pages' or 'edgeone'")
           lowered = base.lower()
           placeholder = ("<" in base or ">" in base or "your-name" in lowered
                          or "example.com" in lowered or "set-me" in lowered)
@@ -67,12 +72,34 @@ jobs:
               print("configured=true")
               print(f"name={name}")
               print(f"base_url={base}")
+              print(f"deploy={deploy}")
           PY
 
       - name: Store is not configured yet
         if: ${{ steps.store.outputs.configured != 'true' }}
         run: |
-          echo "::notice::商店尚未配置：把 store.properties 的 base-url 改成真实 Pages 地址后重新推送，才会生成索引并部署；当前仅做仓库检查。"
+          echo "::notice::商店尚未配置：把 store.properties 的 base-url 改成真实站点地址后重新推送，才会生成索引并部署；当前仅做仓库检查。"
+
+      # 用已提交 index.json 的 updatedAt 作为 SOURCE_DATE_EPOCH：同一份输入重建出的索引字节稳定，
+      # 不随 commit 时间变化，也不依赖 Git 是否保留文件 mtime。
+      - name: Resolve reproducible build timestamp
+        if: ${{ steps.store.outputs.configured == 'true' }}
+        run: |
+          set -euo pipefail
+          epoch="$(python -c "
+          import json, pathlib, sys
+          path = pathlib.Path('index.json')
+          if not path.is_file():
+              sys.exit(0)
+          data = json.loads(path.read_text(encoding='utf-8'))
+          value = data.get('updatedAt')
+          if isinstance(value, int) and value > 0:
+              print(value // 1000)
+          ")"
+          if [ -z "$epoch" ]; then
+            epoch="$(git log -1 --format=%ct)"
+          fi
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 
       - name: Rebuild and validate index.json
         if: ${{ steps.store.outputs.configured == 'true' }}
@@ -81,7 +108,6 @@ jobs:
           STORE_BASE_URL: ${{ steps.store.outputs.base_url }}
         run: |
           set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           python tools/plugin_package.py index \
             --dir plugins \
             --base-url "$STORE_BASE_URL" \
@@ -92,12 +118,12 @@ jobs:
         if: ${{ steps.store.outputs.configured == 'true' }}
         run: |
           if ! git diff --quiet -- index.json; then
-            echo "::notice::index.json 与本次部署内容不同；部署使用本次生成版本，建议本地重建后提交以保持一致。"
+            echo "::notice::index.json 与本次生成结果不同；部署使用本次生成版本，建议本地重建后提交以保持一致。"
             git --no-pager diff --stat -- index.json || true
           fi
 
       - name: Assemble the Pages site
-        if: ${{ steps.store.outputs.configured == 'true' }}
+        if: ${{ steps.store.outputs.configured == 'true' && steps.store.outputs.deploy == 'pages' }}
         run: |
           set -euo pipefail
           mkdir -p _site/plugins
@@ -114,16 +140,16 @@ jobs:
           echo "site files:"; find _site -type f | sort
 
       - uses: actions/configure-pages@v5
-        if: ${{ steps.store.outputs.configured == 'true' }}
+        if: ${{ steps.store.outputs.configured == 'true' && steps.store.outputs.deploy == 'pages' }}
 
       - uses: actions/upload-pages-artifact@v3
-        if: ${{ steps.store.outputs.configured == 'true' }}
+        if: ${{ steps.store.outputs.configured == 'true' && steps.store.outputs.deploy == 'pages' }}
         with:
           path: _site
 
   deploy:
     needs: build
-    if: ${{ needs.build.outputs.configured == 'true' }}
+    if: ${{ needs.build.outputs.configured == 'true' && needs.build.outputs.deploy == 'pages' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
